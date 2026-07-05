@@ -1,0 +1,190 @@
+// CapeStacks billing & website suspension system
+// Prisma schema — PostgreSQL
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------------------------------------------------------------------------
+// Enums
+// ---------------------------------------------------------------------------
+
+enum ClientStatus {
+  active
+  overdue
+  suspended
+}
+
+enum HostingType {
+  vps
+  s3
+  cloudflare
+  other
+}
+
+enum WebsiteStatus {
+  active
+  suspended
+}
+
+enum SuspensionMethod {
+  nginx
+  cloudflare
+  container
+  manual
+}
+
+enum InvoiceStatus {
+  draft
+  sent
+  paid
+  overdue
+  cancelled
+}
+
+enum PaymentStatus {
+  pending
+  succeeded
+  failed
+}
+
+enum ReminderChannel {
+  email
+  whatsapp
+}
+
+enum ReminderType {
+  seven_days_before
+  three_days_before
+  due_today
+  overdue
+  suspension_warning
+}
+
+enum ReminderStatus {
+  sent
+  failed
+}
+
+// ---------------------------------------------------------------------------
+// Models
+// ---------------------------------------------------------------------------
+
+model Client {
+  id             String       @id @default(cuid())
+  businessName   String       @map("business_name")
+  contactPerson  String       @map("contact_person")
+  email          String
+  phoneNumber    String?      @map("phone_number")
+  whatsappNumber String?      @map("whatsapp_number")
+  status         ClientStatus @default(active)
+  createdAt      DateTime     @default(now()) @map("created_at")
+  updatedAt      DateTime     @updatedAt @map("updated_at")
+
+  websites     Website[]
+  invoices     Invoice[]
+  reminderLogs ReminderLog[]
+
+  @@map("clients")
+}
+
+model Website {
+  id               String           @id @default(cuid())
+  clientId         String           @map("client_id")
+  domain           String
+  // Monthly hosting/maintenance fee used to compute MRR and generate invoices.
+  monthlyFee       Decimal          @default(0) @map("monthly_fee") @db.Decimal(10, 2)
+  hostingType      HostingType      @default(other) @map("hosting_type")
+  status           WebsiteStatus    @default(active)
+  suspensionMethod SuspensionMethod @default(manual) @map("suspension_method")
+  serverIdentifier String?          @map("server_identifier")
+  // Placeholder — set when Cloudflare automation is wired up.
+  cloudflareZoneId String?          @map("cloudflare_zone_id")
+  createdAt        DateTime         @default(now()) @map("created_at")
+  updatedAt        DateTime         @updatedAt @map("updated_at")
+
+  client   Client    @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  invoices Invoice[]
+
+  @@index([clientId])
+  @@map("websites")
+}
+
+model Invoice {
+  id            String        @id @default(cuid())
+  clientId      String        @map("client_id")
+  websiteId     String?       @map("website_id")
+  invoiceNumber String        @unique @map("invoice_number")
+  amount        Decimal       @db.Decimal(10, 2)
+  currency      String        @default("ZAR")
+  dueDate       DateTime      @map("due_date")
+  status        InvoiceStatus @default(draft)
+  // Placeholders — populated by the Yoco integration.
+  yocoCheckoutId String?      @map("yoco_checkout_id")
+  yocoPaymentId  String?      @map("yoco_payment_id")
+  paymentLink    String?      @map("payment_link")
+  paidAt        DateTime?     @map("paid_at")
+  createdAt     DateTime      @default(now()) @map("created_at")
+  updatedAt     DateTime      @updatedAt @map("updated_at")
+
+  client       Client        @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  website      Website?      @relation(fields: [websiteId], references: [id], onDelete: SetNull)
+  payments     Payment[]
+  reminderLogs ReminderLog[]
+
+  @@index([clientId])
+  @@index([websiteId])
+  @@index([status])
+  @@index([dueDate])
+  @@map("invoices")
+}
+
+model Payment {
+  id            String        @id @default(cuid())
+  invoiceId     String        @map("invoice_id")
+  amount        Decimal       @db.Decimal(10, 2)
+  currency      String        @default("ZAR")
+  status        PaymentStatus @default(pending)
+  // Placeholders — populated from the Yoco webhook payload.
+  yocoPaymentId String?       @map("yoco_payment_id")
+  rawPayload    Json?         @map("raw_payload")
+  createdAt     DateTime      @default(now()) @map("created_at")
+  updatedAt     DateTime      @updatedAt @map("updated_at")
+
+  invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@index([invoiceId])
+  @@map("payments")
+}
+
+model ReminderLog {
+  id           String          @id @default(cuid())
+  clientId     String          @map("client_id")
+  invoiceId    String?         @map("invoice_id")
+  channel      ReminderChannel
+  reminderType ReminderType    @map("reminder_type")
+  status       ReminderStatus  @default(sent)
+  message      String
+  createdAt    DateTime        @default(now()) @map("created_at")
+
+  client  Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  invoice Invoice? @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
+
+  @@index([clientId])
+  @@index([invoiceId])
+  @@map("reminder_logs")
+}
+
+model SystemSetting {
+  id        String   @id @default(cuid())
+  key       String   @unique
+  value     String
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("system_settings")
+}

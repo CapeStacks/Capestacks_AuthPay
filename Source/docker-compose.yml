@@ -1,0 +1,42 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: capestacks
+      POSTGRES_PASSWORD: capestacks
+      POSTGRES_DB: capestacks
+    ports:
+      - "5432:5432"
+    volumes:
+      - capestacks_db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U capestacks"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://capestacks:capestacks@db:5432/capestacks?schema=public
+      YOCO_SECRET_KEY: your_yoco_secret_key_here
+      YOCO_WEBHOOK_SECRET: your_yoco_webhook_secret_here
+      YOCO_API_BASE_URL: https://payments.yoco.com/api/placeholder
+      CLOUDFLARE_API_TOKEN: placeholder
+      CLOUDFLARE_ACCOUNT_ID: placeholder
+      APP_BASE_URL: http://localhost:3000
+      AUTO_SUSPEND_ENABLED: "false"
+      ADMIN_API_TOKEN: change_me_admin_token
+      REMINDERS_CRON_SECRET: change_me_cron_secret
+    ports:
+      - "3000:3000"
+    # Apply migrations then start the server.
+    command: sh -c "npx prisma migrate deploy && node server.js"
+
+volumes:
+  capestacks_db:
